@@ -1,0 +1,6 @@
+recon-service/secrets.json
+recon-reports/
+n8n/data/
+n8n/node_modules/
+__pycache__/
+*.pyc

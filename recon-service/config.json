@@ -1,0 +1,26 @@
+{
+  "host": "127.0.0.1",
+  "port": 8799,
+  "token": "",
+  "nmap_exe": "nmap",
+  "nmap_args": [
+    "-sT",
+    "-sV",
+    "-Pn",
+    "-F",
+    "-oX",
+    "-"
+  ],
+  "timeout_sec": 240,
+  "allowed_targets": [
+    "127.0.0.1",
+    "scanme.nmap.org"
+  ],
+  "cve_api_base": "https://cve.circl.lu/api",
+  "cve_timeout_sec": 25,
+  "cve_per_service": 8,
+  "cve_max_services": 10,
+  "_comment": "allowed_targets — ТОЛЬКО цели с явным разрешением. scanme.nmap.org разрешён создателями Nmap. Сюда добавляй IP своей активной машины HTB/THM, когда подключишься к их VPN. Ничего вне этого списка сервис не сканирует.",
+  "_comment_cve": "CVE-сверка (эндпоинт POST /cve) только ЧИТАЕТ открытую базу CIRCL по имени продукта — к цели не обращается. Это кандидаты, не подтверждённые уязвимости.",
+  "_comment_report": "POST /report пишет черновики только в recon-reports/ рядом с recon-service, имя файла = цель из белого списка + время. Токен Telegram — в secrets.json рядом (образец secrets.example.json), не в config и не в n8n."
+}

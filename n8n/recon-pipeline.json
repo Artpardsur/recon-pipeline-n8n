@@ -1,0 +1,753 @@
+{
+  "id": "reconPipeline19n",
+  "name": "Конвейер разведки (белый список)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "recon",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {}
+      },
+      "id": "n01",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ],
+      "webhookId": "7d1f2c0e-5e1a-4c2b-9f3a-2d6b8e1c0119"
+    },
+    {
+      "parameters": {},
+      "id": "n02",
+      "name": "Запуск вручную",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        220,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Вход: тело вебхука {target, active, model} или пустой ручной запуск.\nconst src = ($json.body && typeof $json.body === 'object') ? $json.body : $json;\nconst target = String(src.target || 'scanme.nmap.org').trim().toLowerCase();\nconst active = src.active === true || src.active === 'true' || src.active === 1;\nconst model = String(src.model || 'qwen2.5:7b-instruct');\nreturn [{ json: { target, active, model, started_at: new Date().toISOString() } }];"
+      },
+      "id": "n03",
+      "name": "Параметры",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://127.0.0.1:8799/targets",
+        "options": {
+          "timeout": 5000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "n04",
+      "name": "Белый список",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Белый список живёт в одном месте: recon-service/config.json -> allowed_targets.\n// Пассивные запросы тоже идут только по целям оттуда.\nconst p = $('Параметры').first().json;\nconst allowed = ($json.body && $json.body.allowed_targets) || [];\nif (!allowed.includes(p.target)) {\n  throw new Error('Цель ' + p.target + ' не в белом списке recon-service: ' + JSON.stringify(allowed));\n}\nreturn [{ json: { ...p, allowed_targets: allowed } }];"
+      },
+      "id": "n05",
+      "name": "Гейт",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const t = $json.target;\nreturn ['A', 'AAAA', 'MX', 'NS', 'TXT'].map(type => ({ json: { name: t, type } }));"
+      },
+      "id": "n06",
+      "name": "DNS-запросы",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://dns.google/resolve?name=' + encodeURIComponent($json.name) + '&type=' + $json.type }}",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "n07",
+      "name": "DoH",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const reqs = $('DNS-запросы').all().map(i => i.json);\nconst codes = { 1: 'A', 28: 'AAAA', 15: 'MX', 2: 'NS', 16: 'TXT', 5: 'CNAME' };\nconst dns = { A: [], AAAA: [], MX: [], NS: [], TXT: [], CNAME: [] };\nconst errors = [];\n$input.all().forEach((it, i) => {\n  const r = it.json;\n  if (r.statusCode !== 200) { errors.push(reqs[i].type + ': HTTP ' + r.statusCode); return; }\n  for (const a of (r.body.Answer || [])) {\n    const k = codes[a.type];\n    if (k && !dns[k].includes(a.data)) dns[k].push(a.data);\n  }\n});\nif (!dns.A.length && !dns.AAAA.length) throw new Error('Цель не резолвится (нет A/AAAA): ' + errors.join('; '));\nreturn [{ json: { dns, dns_errors: errors } }];"
+      },
+      "id": "n08",
+      "name": "Разбор DNS",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const t = $('Гейт').first().json.target;\nreturn [t, '%.' + t].map(q => ({ json: { q } }));"
+      },
+      "id": "n09",
+      "name": "CT-запросы",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://crt.sh/?q=' + encodeURIComponent($json.q) + '&output=json' }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "id": "n10",
+      "name": "crt.sh",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// crt.sh на точное имя без сертификатов отвечает 404 — это «0 сертификатов», не ошибка.\nconst names = new Set(), issuers = new Set();\nconst status = [];\nlet certs = 0;\nfor (const it of $input.all()) {\n  const r = it.json;\n  status.push(r.statusCode);\n  if (r.statusCode !== 200) continue;\n  let rows = [];\n  try { rows = JSON.parse(r.body || '[]'); } catch (e) { continue; }\n  certs += rows.length;\n  for (const c of rows) {\n    String(c.name_value || '').split('\\n').forEach(n => n && names.add(n.trim().toLowerCase()));\n    if (c.issuer_name) issuers.add(String(c.issuer_name));\n  }\n}\nconst ok = status.every(s => s === 200 || s === 404);\nreturn [{ json: { ct: { ok, http_status: status, certs, names: [...names].sort(), issuers: [...issuers] } } }];"
+      },
+      "id": "n11",
+      "name": "Разбор CT",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// InternetDB знает только IPv4. Это база Shodan: к самой цели запрос не идёт.\nreturn $('Разбор DNS').first().json.dns.A.map(ip => ({ json: { ip } }));"
+      },
+      "id": "n12",
+      "name": "IP для InternetDB",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://internetdb.shodan.io/' + $json.ip }}",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "id": "n13",
+      "name": "InternetDB",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ips = $('IP для InternetDB').all().map(i => i.json.ip);\nconst hosts = $input.all().map((it, i) => {\n  const r = it.json, b = r.body || {};\n  if (r.statusCode !== 200) return { ip: ips[i], status: r.statusCode, note: b.detail || 'нет данных' };\n  return { ip: b.ip, status: 200, ports: b.ports || [], hostnames: b.hostnames || [], cpes: b.cpes || [],\n           tags: b.tags || [], vulns: b.vulns || [] };\n});\nconst cpes = [...new Set(hosts.flatMap(h => h.cpes || []))];\nreturn [{ json: { internetdb: hosts, cpes } }];"
+      },
+      "id": "n14",
+      "name": "Разбор InternetDB",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8799/cve",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ports: $json.cpes.map(c => ({ state: 'open', cpe: [c] })) }) }}"
+      },
+      "id": "n15",
+      "name": "CVE пассив",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3080,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a1c7e0f2-0000-4000-8000-000000000001",
+              "leftValue": "={{ $('Гейт').first().json.active }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "n16",
+      "name": "Активный этап?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3300,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8799/scan",
+        "options": {
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ target: $('Гейт').first().json.target }) }}"
+      },
+      "id": "n17",
+      "name": "nmap",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3520,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8799/cve",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ports: ($json.body && $json.body.ports) || [] }) }}"
+      },
+      "id": "n18",
+      "name": "CVE по nmap",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3740,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const g = $('Гейт').first().json;\n// Кандидатов CIRCL сверяем со списком CVE, который Shodan сам сопоставил с версией.\nconst idbHosts = $('Разбор InternetDB').first().json.internetdb;\nconst shodanVulns = new Set(idbHosts.flatMap(h => h.vulns || []).map(v => v.toUpperCase()));\nconst trimCve = res => {\n  const b = (res && res.body) || {};\n  return (b.findings || []).map(f => ({\n    product: f.cpe_vendor_product || f.product, version: f.version, port: f.port, lookup: f.cve_lookup,\n    filter: f.version_filter || null,\n    candidates: (f.candidates || []).slice(0, 5).map(c => ({ id: c.id, cvss: c.cvss,\n      match: c.version_match, in_shodan: shodanVulns.has(String(c.id).toUpperCase()),\n      summary: String(c.summary || '').slice(0, 120) })),\n  }));\n};\nconst out = {\n  target: g.target, mode: g.active ? 'пассив + nmap' : 'пассив', model: g.model, started_at: g.started_at,\n  whitelist: g.allowed_targets,\n  dns: $('Разбор DNS').first().json.dns,\n  ct: $('Разбор CT').first().json.ct,\n  internetdb: idbHosts,\n  cve_passive: trimCve($('CVE пассив').first().json),\n  nmap: null, cve_active: null,\n};\nif ($('nmap').isExecuted) {\n  const s = $('nmap').first().json.body || {};\n  const open = (s.ports || []).filter(p => p.state === 'open')\n    .map(p => ({ port: p.port, service: p.service, product: p.product, version: p.version }));\n  // tcpwrapped = соединение приняли и сразу закрыли, сервис не ответил. Когда таких десятки,\n  // соединения принимает посредник (VPN, межсетевой экран), а не цель: 19.11 через VPN\n  // было 95 таких портов при 2 настоящих сервисах.\n  const wrapped = open.filter(p => p.service === 'tcpwrapped').map(p => p.port);\n  out.nmap = { http_status: $('nmap').first().json.statusCode, host_state: s.host_state,\n    open_ports: open.filter(p => p.service !== 'tcpwrapped'),\n    tcpwrapped_count: wrapped.length, tcpwrapped_ports: wrapped,\n    middlebox_suspected: wrapped.length >= 10,\n    command: s.command, returncode: s.nmap_returncode, error: s.error };\n  out.cve_active = trimCve($('CVE по nmap').first().json);\n}\nreturn [{ json: out }];"
+      },
+      "id": "n19",
+      "name": "Собрать факты",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3960,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const f = $json;\nconst system = [\n  'Отвечай только на русском языке.',\n  'Ты аналитик разведки в учебном пентесте. Цель разрешена владельцем (белый список).',\n  'На вход — JSON с фактами из DNS, crt.sh, Shodan InternetDB, базы CVE CIRCL и, если был, nmap.',\n  'Напиши по-русски черновик раздела «Анализ» для отчёта, разделы:',\n  '1) Поверхность: какие порты и сервисы, откуда известно (InternetDB = пассивно, nmap = активно), совпадают ли.',\n  '2) Версии и CVE: какие версии ПО видны. CVE из CIRCL — кандидаты, НЕ подтверждённые уязвимости. match=affected — версия попала в диапазон из записи CVE, unknown — диапазона нет; in_shodan=true — Shodan тоже связал эту CVE с хостом.',\n  '3) Расхождения и пробелы данных.',\n  '4) 3–5 следующих ручных шагов для человека снаружи, без доступа к серверу (активные — только как рекомендация).',\n  'Пиши кратко, списками, весь ответ не длиннее 350 слов. Списки CVE уже есть в отчёте — не переписывай их, назови не больше двух самых важных на продукт и почему.',\n  'Опирайся только на JSON. Не выдумывай версий, портов, CVE и чисел; не называй «последние версии» ПО — их нет в данных. Чего нет в данных — так и пиши.',\n  'Если nmap.middlebox_suspected=true: tcpwrapped-порты, скорее всего, принимает посредник на пути (VPN, межсетевой экран), а не цель — скажи об этом в разделе 3.',\n].join('\\n');\n// Полный список CVE от Shodan в модель не отдаём (сотни id = тысячи токенов) — только число.\nconst slim = { ...f, internetdb: f.internetdb.map(h => ({ ...h, vulns: undefined, vulns_count: (h.vulns || []).length })) };\nconst nl = String.fromCharCode(10);\nif (slim.nmap) slim.nmap = { ...slim.nmap, tcpwrapped_ports: undefined };\n// Описания CVE, которые уже есть в пассивной части, второй раз не отправляем.\nconst seen = new Set((f.cve_passive || []).flatMap(s => s.candidates.map(c => c.id)));\nif (slim.cve_active) slim.cve_active = slim.cve_active.map(s => ({ ...s,\n  candidates: s.candidates.map(c => seen.has(c.id) ? { id: c.id, see: 'cve_passive' } : c) }));\nconst user = 'Факты (JSON):' + nl + JSON.stringify(slim) + nl + nl + 'Ответь по-русски, разделами 1–4.';\n// Ollama молча обрезает запрос длиннее окна (num_ctx) — с начала, вместе с инструкцией.\n// Оценку длины передаём дальше, чтобы черновик предупредил об обрезке (19.11: 3,3k токенов → дошло 2k).\nconst approx_tokens = Math.round((system.length + user.length) / 2.6);\nreturn [{ json: { system, user, approx_tokens } }];"
+      },
+      "id": "n20",
+      "name": "Промпт",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4180,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:11434/api/chat",
+        "options": {
+          "timeout": 900000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $('Гейт').first().json.model, stream: false, keep_alive: '60m', options: { num_ctx: 4096, num_predict: 1000, num_gpu: 22, temperature: 0.2 }, messages: [ { role: 'system', content: $json.system }, { role: 'user', content: $json.user } ] }) }}"
+      },
+      "id": "n21",
+      "name": "LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4400,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const f = $('Собрать факты').first().json;\nconst r = $json.body || {};\nconst approx = $('Промпт').first().json.approx_tokens;\nconst cut = (r.done_reason === 'length' ? '\\n\\n_[ответ модели обрезан лимитом токенов]_' : '') +\n  (r.prompt_eval_count && r.prompt_eval_count < approx * 0.7\n    ? '\\n\\n_[модель получила ' + r.prompt_eval_count + ' токенов из ~' + approx + ': запрос обрезан окном num_ctx, анализ ненадёжен]_' : '');\nconst analysis = (r.message && r.message.content) ? r.message.content + cut\n  : '_LLM не ответила (HTTP ' + $json.statusCode + '): ' + JSON.stringify(r).slice(0, 300) + '_';\nconst L = [];\nconst list = a => (a && a.length) ? a.join(', ') : '—';\nL.push('# Черновик отчёта разведки: ' + f.target, '');\nL.push('> Черновик собран автоматически конвейером n8n + recon-service. Факты ниже взяты из ответов источников без ИИ; раздел «Анализ» написала локальная модель и его нужно проверить человеку.', '');\nL.push('- Время запуска: ' + new Date(f.started_at).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) + ' МСК');\nL.push('- Режим: ' + f.mode);\nL.push('- Белый список recon-service: ' + list(f.whitelist) + ' (цель в списке: да)');\nL.push('- Модель анализа: ' + f.model + ' (Ollama, локально)', '');\nL.push('## Факты', '', '### DNS (Google DoH)', '');\nfor (const k of Object.keys(f.dns)) if (f.dns[k].length) L.push('- ' + k + ': ' + f.dns[k].join(', '));\nL.push('', '### Сертификаты (crt.sh)', '');\nL.push(f.ct.ok ? ('- Найдено сертификатов: ' + f.ct.certs + (f.ct.names.length ? '; имена: ' + f.ct.names.join(', ') : ''))\n               : ('- crt.sh не ответил как ожидалось, HTTP ' + f.ct.http_status.join('/')));\nif (f.ct.issuers.length) L.push('- Издатели: ' + f.ct.issuers.join('; '));\nL.push('', '### Shodan InternetDB (пассивно)', '');\nfor (const h of f.internetdb) {\n  if (h.status !== 200) { L.push('- ' + h.ip + ': ' + h.note); continue; }\n  L.push('- ' + h.ip + ': порты ' + list(h.ports) + '; имена ' + list(h.hostnames) + '; теги ' + list(h.tags));\n  L.push('  - CPE: ' + list(h.cpes));\n  L.push('  - CVE по версии (данные Shodan, ' + h.vulns.length + ' шт.): ' + list(h.vulns.slice(0, 20)) + (h.vulns.length > 20 ? ' …' : ''));\n}\nconst cveBlock = (title, arr) => {\n  L.push('', '### ' + title, '');\n  if (!arr || !arr.length) { L.push('- нет данных'); return; }\n  for (const s of arr) {\n    L.push('- ' + s.product + (s.version ? ' ' + s.version : '') + (s.port ? ' (порт ' + s.port + ')' : '') + ': ' +\n      (s.candidates.length ? s.candidates.map(c => c.id + ' ' + (c.cvss ?? '?') +\n        (c.match === 'affected' ? ' [версия в диапазоне]' : '') + (c.in_shodan ? ' [есть у Shodan]' : '')).join(', ')\n        : (s.lookup || 'нет кандидатов')));\n    if (s.filter) L.push('  - в базе ' + s.filter.total_in_base + ', получено ' + s.filter.fetched + ': в диапазоне версий ' +\n      s.filter.affected + ', без диапазона ' + s.filter.unknown + ', отброшено по версии ' + s.filter.not_affected);\n  }\n};\ncveBlock('Кандидаты CVE по CPE из InternetDB (CIRCL, пассивно; не подтверждены)', f.cve_passive);\nif (f.nmap) {\n  L.push('', '### nmap (активно, 1 запуск)', '');\n  L.push('- Команда: `' + (f.nmap.command || '?') + '`; хост: ' + (f.nmap.host_state || '?') + '; код возврата: ' + f.nmap.returncode);\n  if (f.nmap.error) L.push('- Ошибка: ' + f.nmap.error);\n  for (const p of f.nmap.open_ports) L.push('- ' + p.port + '/' + (p.service || '?') + ': ' + ([p.product, p.version].filter(Boolean).join(' ') || 'версия не определена'));\n  if (f.nmap.tcpwrapped_count) L.push('- tcpwrapped (соединение принято и закрыто, сервис не ответил): ' + f.nmap.tcpwrapped_count + ' портов' +\n    (f.nmap.middlebox_suspected ? ' — похоже, их принимает посредник на пути (VPN, межсетевой экран), а не цель; сверить с InternetDB и повторить без VPN' : '') +\n    '. Порты: ' + f.nmap.tcpwrapped_ports.join(', '));\n  if (!f.nmap.open_ports.length) L.push('- открытых портов не найдено');\n  cveBlock('Кандидаты CVE по версиям из nmap (CIRCL; не подтверждены)', f.cve_active);\n} else {\n  L.push('', '### nmap', '', '- не запускался (пассивный режим)');\n}\nL.push('', '## Анализ (черновик ИИ)', '', analysis.trim(), '');\nL.push('## Источники', '', '- dns.google (DoH), crt.sh, internetdb.shodan.io, cve.circl.lu' + (f.nmap ? ', nmap 7.92 (-sT -sV -Pn -F)' : ''));\nif (r.eval_count) L.push('- LLM: ' + r.eval_count + ' токенов ответа за ' + (r.eval_duration / 1e9).toFixed(1) + ' с, загрузка модели ' + (r.load_duration / 1e9).toFixed(1) + ' с');\nreturn [{ json: { target: f.target, markdown: L.join('\\n'), facts: f } }];"
+      },
+      "id": "n22",
+      "name": "Черновик",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4620,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8799/report",
+        "options": {
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ target: $json.target, markdown: $json.markdown, facts: $json.facts }) }}"
+      },
+      "id": "n23",
+      "name": "Сохранить",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4840,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8799/notify",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: (() => { const f = $('Собрать факты').first().json; const idb = f.internetdb.filter(h => h.status === 200); return 'Разведка ' + f.target + ' (' + f.mode + ')\\n' + 'InternetDB: порты ' + (idb.flatMap(h => h.ports).join(', ') || '—') + '\\n' + (f.nmap ? 'nmap: открыто ' + f.nmap.open_ports.map(p => p.port).join(', ') + '\\n' : '') + 'Черновик: ' + ($json.body && $json.body.path); })() }) }}"
+      },
+      "id": "n24",
+      "name": "Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5060,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const s = $('Сохранить').first().json.body || {};\nconst t = $json.body || {};\nreturn [{ json: { ok: !!s.saved, report: s.path, facts: s.facts_path, telegram: t, execution_id: $execution.id } }];"
+      },
+      "id": "n25",
+      "name": "Итог",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5280,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Параметры",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Запуск вручную": {
+      "main": [
+        [
+          {
+            "node": "Параметры",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Параметры": {
+      "main": [
+        [
+          {
+            "node": "Белый список",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Белый список": {
+      "main": [
+        [
+          {
+            "node": "Гейт",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Гейт": {
+      "main": [
+        [
+          {
+            "node": "DNS-запросы",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DNS-запросы": {
+      "main": [
+        [
+          {
+            "node": "DoH",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DoH": {
+      "main": [
+        [
+          {
+            "node": "Разбор DNS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разбор DNS": {
+      "main": [
+        [
+          {
+            "node": "CT-запросы",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CT-запросы": {
+      "main": [
+        [
+          {
+            "node": "crt.sh",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "crt.sh": {
+      "main": [
+        [
+          {
+            "node": "Разбор CT",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разбор CT": {
+      "main": [
+        [
+          {
+            "node": "IP для InternetDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IP для InternetDB": {
+      "main": [
+        [
+          {
+            "node": "InternetDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "InternetDB": {
+      "main": [
+        [
+          {
+            "node": "Разбор InternetDB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разбор InternetDB": {
+      "main": [
+        [
+          {
+            "node": "CVE пассив",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CVE пассив": {
+      "main": [
+        [
+          {
+            "node": "Активный этап?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Активный этап?": {
+      "main": [
+        [
+          {
+            "node": "nmap",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Собрать факты",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "nmap": {
+      "main": [
+        [
+          {
+            "node": "CVE по nmap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CVE по nmap": {
+      "main": [
+        [
+          {
+            "node": "Собрать факты",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Собрать факты": {
+      "main": [
+        [
+          {
+            "node": "Промпт",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Промпт": {
+      "main": [
+        [
+          {
+            "node": "LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Черновик": {
+      "main": [
+        [
+          {
+            "node": "Сохранить",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Сохранить": {
+      "main": [
+        [
+          {
+            "node": "Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram": {
+      "main": [
+        [
+          {
+            "node": "Итог",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM": {
+      "main": [
+        [
+          {
+            "node": "Черновик",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "active": false,
+  "pinData": {}
+}
